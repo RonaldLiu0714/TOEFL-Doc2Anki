@@ -1,29 +1,27 @@
 #!/usr/bin/env python3
-"""Build and verify a TOEFL Word .apkg batch using the fixed Option C template."""
+"""Pure-stdlib TOEFL Word .apkg builder for Gemini App cloud sandbox & local Python.
+
+Requires ONLY Python 3 built-in standard library (sqlite3 + zipfile).
+Produces an Anki .apkg that imports seamlessly into the existing "Word" deck
+without creating duplicate note types or extra templates.
+"""
 
 import argparse
+import hashlib
 import json
 import os
+import random
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
-import zipfile
 import sqlite3
-
-from anki.collection import (
-    Collection,
-    DeckIdLimit,
-    ExportAnkiPackageOptions,
-    ImportAnkiPackageOptions,
-    ImportAnkiPackageRequest,
-)
+import string
+import tempfile
+import time
+import zipfile
 
 DECK_ID = 1778692557914
 NT_ID = 1793126107942
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATE_DB = os.path.join(SKILL_DIR, 'resources', 'template_base.anki2')
+TEMPLATE_APKG = os.path.join(SKILL_DIR, 'resources', 'template_base.apkg')
 
 
 def validate_allowed_html(s, ctx):
@@ -123,31 +121,54 @@ def compile_extra(extra):
 
 def load_existing_words(apkg_path):
     with zipfile.ZipFile(apkg_path, 'r') as z:
-        db_bytes = subprocess.run(
-            ['/opt/homebrew/bin/zstd', '-d', '-c'],
-            input=z.read('collection.anki21b'),
-            capture_output=True,
-            check=True,
-        ).stdout
+        names = set(z.namelist())
+        db_name = 'collection.anki21' if 'collection.anki21' in names else ('collection.anki2' if 'collection.anki2' in names else None)
+        if not db_name:
+            raise RuntimeError('Existing .apkg only contains zstd collection.anki21b; deduplication requires collection.anki21/anki2 in stdlib mode.')
+        db_bytes = z.read(db_name)
     with tempfile.NamedTemporaryFile(suffix='.db') as tf:
         tf.write(db_bytes)
         tf.flush()
         con = sqlite3.connect(tf.name)
-        con.create_collation('unicase', lambda a, b: (a.lower() > b.lower()) - (a.lower() < b.lower()))
-        words = {r[0].strip().lower() for r in con.execute('SELECT sfld FROM notes').fetchall()}
+        words = {str(r[0]).strip().lower() for r in con.execute('SELECT sfld FROM notes').fetchall()}
         con.close()
     return words
 
 
+def verify_output_apkg(apkg_path, expected_count):
+    with zipfile.ZipFile(apkg_path, 'r') as z:
+        assert z.testzip() is None, 'Corrupted zip archive'
+        names = set(z.namelist())
+        assert {'collection.anki21', 'collection.anki2', 'media'}.issubset(names), f'Missing entries: {names}'
+        db_bytes = z.read('collection.anki21')
+    with tempfile.NamedTemporaryFile(suffix='.db') as tf:
+        tf.write(db_bytes)
+        tf.flush()
+        con = sqlite3.connect(tf.name)
+        assert con.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+        notes = con.execute('SELECT id, mid, tags, flds, sfld FROM notes').fetchall()
+        cards = con.execute('SELECT id, nid, did, ord, type, queue FROM cards').fetchall()
+        assert len(notes) == expected_count, f'Expected {expected_count} notes, got {len(notes)}'
+        assert len(cards) == expected_count, f'Expected {expected_count} cards, got {len(cards)}'
+        for nid, mid, tags, flds, sfld in notes:
+            assert mid == NT_ID, f'Unexpected mid {mid}'
+            parts = flds.split('\x1f')
+            assert len(parts) == 7, f'Expected 7 fields, got {len(parts)}'
+            assert parts[0] == sfld and parts[1] and parts[2] and parts[3] and parts[4]
+        for cid, nid, did, ord_, ctype, queue in cards:
+            assert did == DECK_ID and ord_ == 0 and ctype == 0 and queue == 0
+        con.close()
+
+
 def main():
-    parser = argparse.ArgumentParser(description='Build Option C TOEFL Anki .apkg batch')
+    parser = argparse.ArgumentParser(description='Pure-stdlib Option C TOEFL Anki .apkg builder')
     parser.add_argument('--input', required=True, help='Path to structured JSON array')
     parser.add_argument('--output', required=True, help='Output .apkg path')
-    parser.add_argument('--existing-apkg', help='Optional existing .apkg to deduplicate against')
-    parser.add_argument('--verify', action='store_true', help='Verify seamless default import & card rendering')
+    parser.add_argument('--existing-apkg', help='Optional existing .apkg (collection.anki21) to deduplicate against')
+    parser.add_argument('--verify', action='store_true', help='Verify output .apkg SQLite integrity and schema')
     args = parser.parse_args()
 
-    assert os.path.exists(TEMPLATE_DB), f'Missing template DB: {TEMPLATE_DB}'
+    assert os.path.exists(TEMPLATE_APKG), f'Missing template package: {TEMPLATE_APKG}'
 
     with open(args.input, 'r', encoding='utf-8') as f:
         items = json.load(f)
@@ -162,68 +183,63 @@ def main():
     validate_items(items)
     print(f'Quality Gate PASSED for {len(items)} words!')
 
-    with tempfile.TemporaryDirectory() as tmp:
-        work_db = os.path.join(tmp, 'batch.anki2')
-        shutil.copy2(TEMPLATE_DB, work_db)
-        col = Collection(work_db)
-        assert col.note_count() == 0
-        nt = col.models.get(NT_ID)
-        assert nt['name'] == '背單字'
+    with zipfile.ZipFile(TEMPLATE_APKG, 'r') as ztpl:
+        anki21_bytes = ztpl.read('collection.anki21')
+        anki2_bytes = ztpl.read('collection.anki2')
 
-        for item in items:
-            note = col.new_note(nt)
-            note['Word'] = item['word'].strip()
-            note['IPA'] = item['ipa'].strip()
-            note['Level'] = item['level'].strip()
-            note['Core'] = compile_core(item['core'])
-            note['Senses'] = compile_senses(item['senses'], item['tag'])
-            note['Extra'] = compile_extra(item.get('extra', {}))
-            note['Audio'] = ''
-            note.tags = [item['tag']]
-            col.add_note(note, DECK_ID)
+    with tempfile.TemporaryDirectory() as tmp:
+        db_path = os.path.join(tmp, 'collection.anki21')
+        with open(db_path, 'wb') as f:
+            f.write(anki21_bytes)
+
+        con = sqlite3.connect(db_path)
+        con.execute('DELETE FROM cards')
+        con.execute('DELETE FROM notes')
+
+        now_ms = int(time.time() * 1000)
+        now_s = int(time.time())
+        guid_chars = string.ascii_letters + string.digits
+
+        for idx, item in enumerate(items):
+            nid = now_ms + idx * 10
+            cid = nid + 1
+            guid = ''.join(random.choices(guid_chars, k=10))
+            word = item['word'].strip()
+            flds = '\x1f'.join([
+                word,
+                item['ipa'].strip(),
+                item['level'].strip(),
+                compile_core(item['core']),
+                compile_senses(item['senses'], item['tag']),
+                compile_extra(item.get('extra', {})),
+                '',
+            ])
+            csum = int(hashlib.sha1(word.encode('utf-8')).hexdigest()[:8], 16)
+            tags = f" {item['tag']} "
+            con.execute(
+                'INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                (nid, guid, NT_ID, now_s, -1, tags, flds, word, csum, 0, ''),
+            )
+            con.execute(
+                'INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (cid, nid, DECK_ID, 0, now_s, -1, 0, 0, idx + 1, 0, 0, 0, 0, 0, 0, 0, 0, ''),
+            )
+
+        con.commit()
+        con.close()
 
         out_dir = os.path.dirname(os.path.abspath(args.output))
         os.makedirs(out_dir, exist_ok=True)
-        col.export_anki_package(
-            out_path=args.output,
-            options=ExportAnkiPackageOptions(with_scheduling=False, with_deck_configs=False, with_media=False),
-            limit=DeckIdLimit(DECK_ID),
-        )
-        col.close()
+        with zipfile.ZipFile(args.output, 'w', compression=zipfile.ZIP_DEFLATED) as zout:
+            zout.write(db_path, 'collection.anki21')
+            zout.writestr('collection.anki2', anki2_bytes)
+            zout.writestr('media', '{}')
+
     print(f'Exported {args.output} ({os.path.getsize(args.output)} bytes)')
 
     if args.verify:
-        with tempfile.TemporaryDirectory() as tmp:
-            # Simulate an existing user collection with 1 dummy note of the same notetype
-            u_db = os.path.join(tmp, 'user.anki2')
-            shutil.copy2(TEMPLATE_DB, u_db)
-            ucol = Collection(u_db)
-            nt = ucol.models.get(NT_ID)
-            dummy = ucol.new_note(nt)
-            dummy['Word'] = '__existing_placeholder__'
-            dummy['IPA'] = '/test/'
-            dummy['Level'] = 'B2'
-            dummy['Core'] = 'test'
-            dummy['Senses'] = 'test'
-            ucol.add_note(dummy, DECK_ID)
-            nt_count_before = len(ucol.models.all())
-
-            res = ucol.import_anki_package(ImportAnkiPackageRequest(
-                package_path=args.output,
-                options=ImportAnkiPackageOptions(),
-            ))
-            assert len(res.log.new) == len(items), f'Expected {len(items)} new, got {len(res.log.new)}'
-            assert len(res.log.conflicting) == 0, f'Conflicting: {len(res.log.conflicting)}'
-            assert len(ucol.models.all()) == nt_count_before, f'Extra notetype created: {[m["name"] for m in ucol.models.all()]}'
-
-            for n_entry in res.log.new:
-                note = ucol.get_note(n_entry.id.nid)
-                card = note.cards()[0]
-                assert card.did == DECK_ID, f'Card {card.id} not in Word deck'
-                q, a = card.question(), card.answer()
-                assert q and a and '{{' not in q and '{{' not in a
-            ucol.close()
-        print(f'Seamless default import & {len(items)}-card render verification: PASSED!')
+        verify_output_apkg(args.output, len(items))
+        print(f'Stdlib SQLite & .apkg verification PASSED for {len(items)} cards!')
 
 
 if __name__ == '__main__':
