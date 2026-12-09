@@ -1,6 +1,6 @@
 # TOEFL Doc2Anki (`toefl-doc2anki`)
 
-Antigravity Skill for batch-generating TOEFL vocabulary Anki cards in an **Option C light-blue multi-field format**, packaged into `.apkg` files that import seamlessly into an existing `Word` deck without creating duplicate note types (`背單字+`) or extra templates.
+Antigravity Skill for batch-generating TOEFL vocabulary Anki cards in an **light-blue multi-field format**, packaged into `.apkg` files that import seamlessly into an existing `Word` deck without creating duplicate note types (`背單字+`) or extra templates.
 
 ## 特色與規格
 
