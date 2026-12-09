@@ -5,7 +5,7 @@ Antigravity Skill for batch-generating TOEFL vocabulary Anki cards in an **Optio
 ## 特色與規格
 
 - **無縫匯入既有的 `Word` 牌組**：固定沿用原牌組 `Word`（`1778692557914`）、筆記類型 `背單字`（`1793126107942`）與模板 `卡片 1`，絕不產生重複模板。
-- **方案 C 七欄位結構**：`Word` / `IPA` / `Level` / `Core` / `Senses` / `Extra` / `Audio`（`Audio` 預設留空，方便匯入後使用 HyperTTS 批量補發音）。
+- **七欄位結構**：`Word` / `IPA` / `Level` / `Core` / `Senses` / `Extra` / `Audio`（`Audio` 預設留空，方便匯入後使用 HyperTTS 批量補發音）。
 - **清新淡藍配色與多色加粗重點**：支援亮色／深色模式（`.nightMode`）與手機端（`.mobile`），以顏色與粗體區分核心釋義、用法陷阱、高頻搭配與例句重點。
 - **托福導向與分級深度**：
   - 純 CEFR 等級代號（`A1`–`C2`）
