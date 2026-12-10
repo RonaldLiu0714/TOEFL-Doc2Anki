@@ -5,6 +5,7 @@ Antigravity Skill for batch-generating TOEFL vocabulary Anki cards in an **light
 ## 特色與規格
 
 - **無縫匯入既有的 `Word` 牌組**：固定沿用原牌組 `Word`（`1778692557914`）、筆記類型 `背單字`（`1793126107942`）與模板 `卡片 1`，絕不產生重複模板。
+- **獨立輸出型卡片牌組（`Word Output`）**：支援 `--reverse`（反向釋義拼寫/造句卡）與 `--cloze`（語境例句挖空卡），存放於獨立牌組 `Word Output`（`1796878818523` / `背單字（輸出）`），**完全不修改既有 `Word` 閱讀牌組**；可搭配 `--output-only` 僅匯出輸出卡。
 - **七欄位結構**：`Word` / `IPA` / `Level` / `Core` / `Senses` / `Extra` / `Audio`（`Audio` 預設留空，方便匯入後使用 HyperTTS 批量補發音）。
 - **清新淡藍配色與多色加粗重點**：支援亮色／深色模式（`.nightMode`）與手機端（`.mobile`），以顏色與粗體區分核心釋義、用法陷阱、高頻搭配與例句重點。
 - **托福導向與分級深度**：
@@ -35,9 +36,17 @@ git clone https://github.com/RonaldLiu0714/TOEFL-Doc2Anki.git ~/.gemini/config/s
 ## 使用範例
 
 ```bash
+# 僅閱讀卡
 "/Users/william/Library/Application Support/AnkiProgramFiles/.venv/bin/python3" \
   ~/.gemini/config/skills/toefl-doc2anki/scripts/build_batch_apkg.py \
   --input words.json \
   --output "/Users/william/Downloads/Word_新增批次/Word.apkg" \
   --verify
+
+# 同時為 A 級核心詞在獨立牌組 Word Output 生成反向＋挖空輸出卡
+"/Users/william/Library/Application Support/AnkiProgramFiles/.venv/bin/python3" \
+  ~/.gemini/config/skills/toefl-doc2anki/scripts/build_batch_apkg.py \
+  --input words.json \
+  --output "/Users/william/Downloads/Word_新增批次/Word.apkg" \
+  --reverse A --cloze A --verify
 ```
