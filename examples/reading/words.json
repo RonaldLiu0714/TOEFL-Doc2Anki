@@ -1,0 +1,62 @@
+[
+  {
+    "word": "challenge",
+    "ipa": "/ˈtʃælɪndʒ/",
+    "level": "B2",
+    "tag": "A",
+    "core": [{"pos": "v.", "gloss": "质疑，对……提出异议", "cue": "观点或假设"}],
+    "senses": [{
+      "pos": "v.",
+      "title": "质疑某种看法的正确性",
+      "usage": "及物动词，后面直接接<b>观点、假设或结论</b>。提出质疑不等于已经推翻。",
+      "collocations": [
+        {"en": "challenge an assumption", "zh": "质疑假设"},
+        {"en": "challenge the prevailing view", "zh": "质疑主流观点"}
+      ],
+      "ex_en": "New evidence <b>challenged</b> the prevailing view that irrigation caused most of the water loss.",
+      "ex_zh": "主流观点认为大部分水量损失是灌溉造成的，新证据对此提出了<b>质疑</b>。"
+    }],
+    "extra": {"tip": "<b>question</b> 强调表示怀疑，<b>refute</b> 强调用证据反驳。"},
+    "audio": ""
+  },
+  {
+    "word": "account for",
+    "ipa": "/əˈkaʊnt fɔːr/",
+    "level": "B2",
+    "tag": "A",
+    "core": [{"pos": "phr. v.", "gloss": "占（一定比例）", "cue": "数据与比例"}],
+    "senses": [{
+      "pos": "phr. v.",
+      "title": "占总量的一部分",
+      "usage": "用<b>部分 + account for + 比例 + of + 整体</b>表示占比，动词与主语保持一致。",
+      "collocations": [
+        {"en": "account for half of the total", "zh": "占总量的一半"},
+        {"en": "account for a large share", "zh": "占很大比重"}
+      ],
+      "ex_en": "Seasonal changes <b>accounted for</b> half of the variation in lake levels.",
+      "ex_zh": "季节变化引起的水位波动<b>占</b>湖泊水位总波动幅度的<b>一半</b>。"
+    }],
+    "extra": {"tip": "后接原因待查的现象时，<b>account for</b> 也可表示“解释”。"},
+    "audio": ""
+  },
+  {
+    "word": "prevailing",
+    "ipa": "/prɪˈveɪlɪŋ/",
+    "level": "C1",
+    "tag": "B",
+    "core": [{"pos": "adj.", "gloss": "普遍接受的，主流的", "cue": "观点或态度"}],
+    "senses": [{
+      "pos": "adj.",
+      "title": "在某一时期占主导地位的",
+      "usage": "",
+      "collocations": [
+        {"en": "the prevailing view", "zh": "主流观点"},
+        {"en": "prevailing attitudes", "zh": "普遍的态度"}
+      ],
+      "ex_en": "New evidence challenged the <b>prevailing</b> view that irrigation caused most of the water loss.",
+      "ex_zh": "新证据对灌溉造成大部分水量损失的<b>主流</b>观点提出了质疑。"
+    }],
+    "extra": {"deriv": "<b>prevail</b>（v.）盛行，占上风"},
+    "audio": ""
+  }
+]

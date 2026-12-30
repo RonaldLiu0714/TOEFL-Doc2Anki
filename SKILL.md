@@ -1,83 +1,88 @@
 ---
 name: toefl-doc2anki
 description: >-
-  Batch-generate TOEFL vocabulary Anki cards in the user's Option C light-blue
-  multi-field format (plus optional Reverse & Context Cloze output cards in a
-  separate "Word Output" deck) and package them into a .apkg that imports
-  seamlessly without creating duplicate note types or templates. Use when the
-  user provides an English word list to make Anki cards or asks to
-  update/package TOEFL vocabulary decks.
+  Make TOEFL vocabulary Anki decks from word lists, English reading passages,
+  PDFs, web articles, screenshots, highlighted text or individual sentences.
+  Supports intensive and extensive reading, marked-only selection, direct
+  validated Anki MCP writing, and the existing Word and Word Output .apkg
+  formats. Use for 托福製卡、精讀、泛讀、截圖或劃線提詞、Anki MCP 直寫、
+  and packaging the user's existing vocabulary batches.
+metadata:
+  version: "2.2.0"
 ---
 
-# Anki 托福單字批量整理與無縫打包流程
+# TOEFL Doc2Anki v2.2
 
-## 1. 固定識別碼與環境（嚴禁更動）
-為確保每次匯入都能直接進到用戶既有的牌組，**不產生 `背單字+` 或任何新預設模板**，必須嚴格沿用以下固定 ID 與名稱：
-- **閱讀牌組名稱 / ID**：`Word` / `1778692557914`
-- **閱讀筆記類型名稱 / ID**：`背單字` / `1793126107942`（7 欄位：`Word`、`IPA`、`Level`、`Core`、`Senses`、`Extra`、`Audio`；模板：`卡片 1`）
-- **輸出牌組名稱 / ID**：`Word Output` / `1796878818523`（獨立存放輸出型卡片，不修改 `Word` 牌組）
-- **輸出筆記類型名稱 / ID**：`背單字（輸出）` / `1796878818525`（13 欄位；模板：`反向輸出卡`、`語境挖空卡`）
-- **基底模板**：`./resources/template_base.anki2`（已預置淡藍清新配色＋多色加粗重點 CSS、雙端 `.mastery-badge` 腳本與所有固定欄位 ID）
-- **Python 執行環境**：本機 Anki 內建環境
-  `/Users/william/Library/Application Support/AnkiProgramFiles/.venv/bin/python3`
+## 選擇流程
 
----
+- **詞表**　沿用原有流程。直接撰寫或讀取詞卡 JSON，跳到「內容與寫入」。不要套用文章的數量上限。
+- **文章**　英文文章、Reading Explorer、PDF、網頁、段落或句子，先讀 [文章選詞](references/reading.md)。以原文中的意思為第一義，支援精讀和泛讀。
+- **截圖與劃線**　照片、圈選、底線、螢光筆或明確指定的詞，先讀 [標記與 OCR](references/context.md)，再按 [文章選詞](references/reading.md) 製卡。若使用者只要標記，絕不可默默擴成全文。
 
-## 2. 內容撰寫規範（簡體中文）
+在使用者的工作目錄保存本批輸出。下列路徑以 Skill 根目錄為基準，安裝在其他位置時用實際根目錄。使用者的專案有 `data/vocab_master.json` 時，選詞與查重時傳入 `--existing-json`（**可重複傳入**，並支援 Anki MCP 的 `find_notes` / `notes_info` JSON 快照）。也可用 `--existing-apkg`，兩者可合用。沒提供基準就只做批內查重並說明。查重只讀，未要求時不追加詞庫、不改舊筆記或排程。若專為已有閱讀詞補輸出卡，查重基準應是**既有輸出詞**（`--live-output-json` 或 `--output-only`）。
 
-1. **查重**：若有指定既有牌組 `.apkg`（透過 `--existing-apkg`），腳本會自動比對 `Word` 是否已存在；若重複則跳過並回報重複詞清單。
-2. **CEFR 等級（`level`）**：
-   - 必須嚴格為單一純等級代號：`^(A1|A2|B1|B2|C1|C2)$`。
-   - 禁止出現`（参考）`、`（推定）`、`（已核实）`或區間寫法（如 `B2–C1`）。
-   - 若某次要義項等級落差明顯，可標註在該 `senses[i].title` 尾端括號內（如 `... (C1)`），不可寫進 `level`。
-3. **托福導向精簡（先匯總、再拆解）**：
-   - `core`：先匯總最多 **3** 個托福核心義項（`pos`、`gloss`、`cue`）。
-   - `senses`：數量與 `core` 一致，逐義展開 `usage`（用法/介詞/句型陷阱）、`collocations`（高頻搭配）、1 句 `ex_en` 與 `ex_zh`。
-   - 刪除非托福考點的冷僻俚語／瑣碎日常義項，以及無意義規則詞形變化（`-ed`、`-ing`、`-s`）。
-4. **依 `tag`（`A` / `B` / `C`）控制深度**（用戶未指定時依托福詞頻自動判定）：
-   - `A`（重點掌握）：1–3 個核心義項；每義項必填 `usage`（含 `<b>`）、1–3 個搭配、`ex_en`、`ex_zh`（含 `<b>`），以及精簡 `extra`（`syn` / `deriv` / `tip`）。
-   - `B`（熟悉）：1–2 個核心義項（少數多義詞最多 3 個）；每義項含 1–2 個搭配與中英例句；`usage` 僅在有介詞／及物性陷阱時填寫；`extra` 僅留最有價值的 1–2 項。
-   - `C`（了解即可）：1 個核心義項；僅保留 `ex_en` 與 `ex_zh`（含 `<b>`），`usage` 留空、`collocations` 為 `[]`、`extra` 全留空。
-5. **HTML 限制與多色加粗**：
-   - JSON 字串內**只允許成對的 `<b>...</b>`** 標記重點，嚴禁 `<br>`、`<div>`、`<span>`、`style=` 或 `[sound:`。
-   - `audio` 欄位預設留空（`""`），方便用戶匯入 Anki 後直接用 HyperTTS 批量補音頻（若為既有已含音頻單字產生輸出卡，可帶入 `"audio": "[sound:...]"` 供輸出卡背面播放）。
+## 內容與寫入
 
----
+依 [詞卡 JSON 規格](references/cards.md) 生成 UTF-8 陣列，見 [可直接打包的範例](examples/reading/words.json)。卡片釋義、用法、辨析與翻譯一律用簡體中文。對文章批次，只為已核對計畫的 `selected` 製卡。把原文詞義、詞性、原句或已標明的改寫句放在 `core[0]` 和 `senses[0]`。整個英文目標詞形或連續片語用一對 `<b>` 包住，讓挖空卡能完整遮住答案。來源和選詞理由留在計畫檔中。
 
-## 3. 輸出型卡片模板（`Word Output` / `背單字（輸出）`）
-- **純翻面回想（無打字輸入框）**：
-  - **模板 0 `反向輸出卡`**：正面顯示 `OUTPUT · 看释义拼写 / 造句`、核心中文釋義（自動遮罩 cue 中目標詞）、高頻搭配挖空框架（`[ _____ ]`）、以及預設收合的「首字母提示」。
-  - **模板 1 `語境挖空卡`**：正面顯示 `OUTPUT · 语境选词与变形`、挖空英文例句（`<span class="cloze-blank">[ _____ ]</span>`）、詞性與中文句意、以及預設收合的「首字母提示」。
-  - 兩個模板的背面皆完整揭曉單字、發音（如有）、音標、核心釋義與各義項細節。
+### 方式 A：Anki MCP 直寫（已連線時優先）
 
----
-
-## 4. 打包與驗證指令
-
-寫好 JSON 檔（例如 `words.json`）後，執行 [build_batch_apkg.py](./scripts/build_batch_apkg.py)：
+完整安全規範與熟詞新義更新流程見 [Anki MCP 直寫與安全規範](references/mcp.md)。**嚴禁繞過腳本手拼欄位呼叫 `add_notes`**；必須先用純 Python `scripts/build_mcp_notes.py` 完成 Quality Gate、方案 C HTML 編譯與防洩題檢查：
 
 ```bash
-# 1. 純閱讀卡（寫入 Word 牌組）
-"/Users/william/Library/Application Support/AnkiProgramFiles/.venv/bin/python3" \
-  ~/.gemini/config/skills/toefl-doc2anki/scripts/build_batch_apkg.py \
-  --input words.json \
-  --output "/Users/william/Downloads/Word_新增批次/Word.apkg" \
-  --verify
-
-# 2. 閱讀卡 (Word) + 為 A 級詞同時生成輸出卡 (Word Output)
-"/Users/william/Library/Application Support/AnkiProgramFiles/.venv/bin/python3" \
-  ~/.gemini/config/skills/toefl-doc2anki/scripts/build_batch_apkg.py \
-  --input words.json \
-  --output "/Users/william/Downloads/Word_新增批次/Word.apkg" \
-  --reverse A --cloze A --verify
-
-# 3. 僅生成獨立輸出牌組 (Word Output)，完全不碰現有 Word 牌組
-"/Users/william/Library/Application Support/AnkiProgramFiles/.venv/bin/python3" \
-  ~/.gemini/config/skills/toefl-doc2anki/scripts/build_batch_apkg.py \
-  --input words.json \
-  --output "/Users/william/Downloads/Word_輸出牌組/Word_Output.apkg" \
-  --reverse A --cloze A --output-only --verify
+python3 scripts/build_mcp_notes.py \
+  --input words.json --reading-plan plan.json \
+  --existing-json data/vocab_master.json \
+  --existing-json live_word.json \
+  --live-output-json live_output.json \
+  --reverse A --cloze A \
+  --preview preview.html \
+  --output mcp_payload.json
 ```
 
-- 支援 `--reverse A,B` / `--reverse all`、`--cloze A,B` / `--cloze all`、以及 `--output-deck "Word::Output"` 自訂輸出牌組名稱。
-- `--verify` 會進行 Quality Gate 檢查、模擬預設匯入驗證（`conflicting == 0`、不產生 `背單字+`）、並對所有輸出卡正面執行**防洩題檢查**。
+關鍵護欄：
+- 預設白名單僅限 `Word`（`背單字`）與 `Word Output`（`背單字（輸出）`）；絕不未經要求寫入其他牌組。
+- 寫入前先用 `model_names()` 確認筆記類型存在（若缺少則退回方式 B 匯入 `.apkg`，不亂呼叫 `create_model`）。
+- 保持 `allow_duplicate: false`。實際呼叫 `add_notes` / `update_note_fields` 前，先向使用者展示詞頭、張數、目標牌組與略過項（含 `known_senses` 提醒），確認後才寫入。
+- 寫入後詢問是否同步 `data/vocab_master.json` 與是否呼叫 `sync` 同步 AnkiWeb（絕不自動同步）。
+
+### 方式 B：`.apkg` 打包（離線／尚未建模板時）
+
+使用能匯入 `anki.collection` 的 Python。本機 Mac 可用以下指令，在專案根目錄執行。文章批次保留 `--reading-plan`，一般詞表省略。依實際基準加上查重參數（`--existing-json` 可重複）。用新的輸出目錄，無新詞時回報並停止打包。
+
+```bash
+ANKI_PY="$HOME/Library/Application Support/AnkiProgramFiles/.venv/bin/python3"
+"$ANKI_PY" scripts/build_batch_apkg.py \
+  --input words.json --reading-plan plan.json \
+  --output Word.apkg --verify
+
+# 需要分開的輸出包時，先確認這批有 A 級詞
+"$ANKI_PY" scripts/build_batch_apkg.py \
+  --input words.json --reading-plan plan.json \
+  --output Word_Output.apkg --reverse A --cloze A --output-only --verify
+```
+
+- 預設產出閱讀卡。按使用者偏好另產輸出包，或在同一包加入 `--reverse A --cloze A`。可分別指定 `A,B` 或 `all`，保留 `--output-deck`。
+- 可選增強參數（皆不改變卡面欄位與固定 ID）：
+  - `--preview preview.html`：驗證通過後產出亮／深色與手機寬度可切換的獨立預覽頁。
+  - `--with-tts [auto|edge|macos]`（搭配 `--tts-voice`、`--tts-cache`）：為空的 `audio` 欄位生成美音並封裝進 `.apkg`，閱讀與輸出卡共用同一 `[sound:...]`。省略時維持 `Audio` 留空給 HyperTTS。
+- 只交付通過驗證的成品，回報選詞模式、排除的已收錄詞（含 `known_senses` 熟詞新義提醒）、閱讀／反向／挖空張數、檔案位置和未確定的 OCR 內容。若只要求候選清單，停在選詞步驟。
+- 匯入使用者的 Anki 前需有明確要求。未匯入時，說明驗證使用的是暫存收藏或離線模板驗證。
+
+## 工作流輔助腳本
+
+- **MCP 編譯與防洩題驗證**：`scripts/build_mcp_notes.py`（搭配共用編譯器 `scripts/card_compiler.py` 與 `resources/card_preview_templates.json`；支援 `add_notes` 與單詞安全 `update_note_fields` 模式）。
+- **總表同步與 MCP 對帳**：`scripts/sync_master.py`（`merge` / `status` / `mark-output` / `reconcile-mcp`）。`build_batch_apkg.py`、`build_mcp_notes.py` 與 `prepare_reading.py` 對 `data/vocab_master.json` 維持唯讀；僅在使用者明確要求同步時呼叫 `merge` 或 `reconcile-mcp`。追蹤欄位（`batch`、`source`、`has_output`、`reading_plan`、`nid`）只存在 JSON，不寫入 Anki 卡片。
+- **舊版 AnkiConnect v6 後備腳本**：`scripts/anki_sync.py`（`ping` / `export-known` / `export-leeches` / `sync-audio`，僅在未連 Anki MCP 且裝有 AnkiConnect `2055492159` 時作為後備；`sync-audio` 預設 dry-run，加 `--apply` 才寫入）。
+- **一鍵安裝／同步 Skill**：`bash scripts/install_skill.sh`（複製到 `~/.gemini/config/skills/toefl-doc2anki`、保留目標 `data/`、驗 SHA-256 並跑測試與煙霧測試）。
+
+## 保持相容
+
+使用原始 `resources/template_base.anki2`（與其逐字同步的 `resources/card_preview_templates.json`），保留淡藍色、深色模式、手機排版、掌握程度徽章及所有欄位和模板 ID。
+
+| 牌組與 ID | 筆記類型與 ID | 結構 |
+|---|---|---|
+| Word · `1778692557914` | 背單字 · `1793126107942` | Word、IPA、Level、Core、Senses、Extra、Audio，模板「卡片 1」 |
+| Word Output · `1796878818523` | 背單字（輸出） · `1796878818525` | 原 13 欄位，反向輸出卡與語境挖空卡，純翻面、首字母提示 |
+
+不增加來源欄位、牌組、標籤或模板。首字母與字母數以詞典形為準，挖空作答按例句變形。保留 HyperTTS 事後補發音的流程。
