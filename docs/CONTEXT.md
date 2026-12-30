@@ -70,5 +70,5 @@
 ## 4. 後續可選優化方向
 
 - [ ] **Git 提交與雙分支同步**：整理目前 v2.1／v2.2 未提交變更，並視需求同步更新 `gemini-cloud` 分支。
-- [ ] **TTS 與跨牌組音頻同步（項目 3）**：待試聽評估 macOS `say` vs `edge-tts` vs 保留 HyperTTS＋MCP 複製既有 `Audio` 到 `Word Output`（目前 `Word Output` 24 筆 `Audio` 皆為空，而 `Word` 261 筆皆已有 HyperTTS 音檔）。
+- [ ] **跨牌組 HyperTTS 音頻同步**：目前 `Word` 261 筆皆已有 HyperTTS 音檔，而 `Word Output` 24 筆 `Audio` 皆為空；可視需求透過 MCP 複製既有 `Audio` 標籤補齊。（離線朗讀已新增 `ava-vocab` / `ava-slow` 預設與 `ffprobe` 校驗，並支援 `--tts-preset` 輸出 `media_uploads`。）
 - [ ] **FSRS 弱詞自動補輸出卡（項目 4）**：善用 Anki MCP 的 `cards_stats` 與 `get_card_memory_state`，從 142 個缺輸出卡的 A 級詞或高遺忘 B 級詞優先篩選補卡。

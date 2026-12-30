@@ -503,6 +503,146 @@ class ReconcileMcpTests(unittest.TestCase):
         self.assertFalse(after[0]["has_output"])
         self.assertEqual(after[1]["nid"], 20)
         self.assertEqual(after[1]["audio"], "[sound:mig.mp3]")
-        self.assertTrue(after[1]["has_output"])
+        self.assertEqual(after[1]["has_output"], True)
         self.assertFalse(after[2]["has_output"])
         self.assertEqual(len(after), 3)
+
+
+class TtsPresetTests(unittest.TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.work = Path(td.name)
+
+    def test_presets_and_profile_aware_filenames(self):
+        import tts_audio
+
+        self.assertIn("ava-vocab", tts_audio.TTS_PRESETS)
+        self.assertIn("ava-slow", tts_audio.TTS_PRESETS)
+        self.assertEqual(tts_audio.TTS_PRESETS["ava-vocab"]["rate"], 150)
+        self.assertEqual(tts_audio.TTS_PRESETS["ava-vocab"]["phrase_rate"], 145)
+        self.assertEqual(tts_audio.TTS_PRESETS["ava-vocab"]["lead_in_ms"], 60)
+        self.assertEqual(tts_audio.TTS_PRESETS["ava-vocab"]["mp3_qscale"], 2)
+        self.assertEqual(tts_audio.TTS_PRESETS["ava-slow"]["rate"], 135)
+        self.assertEqual(tts_audio.TTS_PRESETS["ava-slow"]["phrase_rate"], 130)
+
+        base = tts_audio.audio_filename("formidable")
+        p1 = tts_audio.audio_filename("formidable", profile_key="macos:Samantha:180:q4:pad0")
+        p2 = tts_audio.audio_filename("formidable", profile_key="macos:Ava (Premium):150:q2:pad60")
+        self.assertNotEqual(p1, p2)
+        self.assertNotEqual(base, p2)
+        self.assertEqual(base, tts_audio.audio_filename("  Formidable  "))
+
+    def test_resolve_macos_voice_preference_fallback_and_strict(self):
+        from unittest import mock
+        import tts_audio
+
+        with mock.patch.object(tts_audio, "list_macos_voices", return_value=["Samantha", "Ava (Premium)"]):
+            self.assertEqual(tts_audio.resolve_macos_voice(None), "Ava (Premium)")
+            self.assertEqual(tts_audio.resolve_macos_voice("Ava (Premium)", strict=False), "Ava (Premium)")
+        with mock.patch.object(tts_audio, "list_macos_voices", return_value=["Samantha", "Zoe (Enhanced)"]):
+            self.assertEqual(tts_audio.resolve_macos_voice("Ava (Premium)", strict=False), "Zoe (Enhanced)")
+            with self.assertRaises(RuntimeError):
+                tts_audio.resolve_macos_voice("Missing Voice", strict=True)
+
+    def test_validate_audio_file_rejects_empty_and_226_byte_mp3(self):
+        import tts_audio
+
+        zero = self.work / "zero.mp3"
+        zero.write_bytes(b"")
+        with self.assertRaises(RuntimeError):
+            tts_audio.validate_audio_file(zero, engine="macos")
+        self.assertFalse(zero.exists())
+
+        tiny = self.work / "tiny.mp3"
+        tiny.write_bytes(b"ID3" + b"\x00" * 223)
+        with self.assertRaises(RuntimeError) as ctx:
+            tts_audio.validate_audio_file(tiny, engine="macos")
+        self.assertIn("sandbox", str(ctx.exception))
+        self.assertFalse(tiny.exists())
+
+    def test_run_edge_formats_negative_rate_with_equals(self):
+        from unittest import mock
+        import tts_audio
+
+        captured = []
+
+        def fake_run(cmd, capture_output=True, text=True):
+            captured.append(cmd)
+            return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+
+        with mock.patch("tts_audio.shutil.which", return_value="/usr/local/bin/edge-tts"), \
+             mock.patch("tts_audio.subprocess.run", side_effect=fake_run):
+            tts_audio._run_edge("formidable", self.work / "out.mp3", "en-US-AriaNeural", rate="-12%")
+        self.assertIn("--rate=-12%", captured[0])
+
+    def test_build_mcp_notes_with_tts_preset_shared_audio_and_no_orphans(self):
+        from unittest import mock
+        import build_mcp_notes
+
+        batch = self.work / "words.json"
+        data = json.loads((EXAMPLE / "words.json").read_text(encoding="utf-8"))
+        # Keep existing audio on item 1 ("account for")
+        data[1]["audio"] = "[sound:existing-hypertts.mp3]"
+        batch.write_text(json.dumps(data, ensure_ascii=False))
+        out_json = self.work / "mcp_payload.json"
+        media_dir = self.work / "media"
+        calls = []
+
+        def fake_synth(word, out_dir, engine="auto", voice=None, cache_dir=None, rate=None, preset=None):
+            calls.append((word, engine, preset, rate))
+            p = Path(out_dir) / f"ava-{word.replace(' ', '-')}.mp3"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"FAKE-HQ-MP3" * 200)
+            return p
+
+        argv = [
+            "build_mcp_notes.py",
+            "--input", str(batch),
+            "--output", str(out_json),
+            "--media-dir", str(media_dir),
+            "--reverse", "A", "--cloze", "A",
+            "--tts-preset", "ava-vocab",
+        ]
+        with mock.patch.object(build_mcp_notes, "synthesize_word", side_effect=fake_synth), \
+             mock.patch.object(sys, "argv", argv):
+            build_mcp_notes.main()
+
+        self.assertEqual(sorted(c[0] for c in calls), ["challenge", "prevailing"])
+        self.assertTrue(all(c[1] == "macos" and c[2] == "ava-vocab" for c in calls))
+        payload = json.loads(out_json.read_text(encoding="utf-8"))
+        self.assertEqual(payload["summary"]["tts_audio"], 2)
+        self.assertEqual(len(payload["media_uploads"]), 2)
+        for up in payload["media_uploads"]:
+            self.assertEqual(up["tool"], "store_media_file")
+            self.assertTrue(Path(up["arguments"]["path"]).is_file())
+
+        read_notes = {n["fields"]["Word"]: n["fields"]["Audio"] for n in payload["batches"][0]["arguments"]["notes"]}
+        out_notes = {n["fields"]["Word"]: n["fields"]["Audio"] for n in payload["batches"][1]["arguments"]["notes"]}
+        self.assertEqual(read_notes["challenge"], "[sound:ava-challenge.mp3]")
+        self.assertEqual(out_notes["challenge"], "[sound:ava-challenge.mp3]")
+        self.assertEqual(read_notes["account for"], "[sound:existing-hypertts.mp3]")
+        self.assertEqual(out_notes["account for"], "[sound:existing-hypertts.mp3]")
+        self.assertEqual(read_notes["prevailing"], "[sound:ava-prevailing.mp3]")
+
+        # Failed anti-spoiler check must not synthesize audio or create orphan media files
+        bad_media = self.work / "bad_media"
+        bad_out = self.work / "bad_payload.json"
+        data[0]["core"][0]["gloss"] = "challenge"
+        batch.write_text(json.dumps(data, ensure_ascii=False))
+        calls.clear()
+        bad_argv = [
+            "build_mcp_notes.py",
+            "--input", str(batch),
+            "--output", str(bad_out),
+            "--media-dir", str(bad_media),
+            "--reverse", "A",
+            "--tts-preset", "ava-vocab",
+        ]
+        with mock.patch.object(build_mcp_notes, "synthesize_word", side_effect=fake_synth), \
+             mock.patch.object(sys, "argv", bad_argv), \
+             self.assertRaises(SystemExit):
+            build_mcp_notes.main()
+        self.assertEqual(calls, [])
+        self.assertFalse(bad_media.exists())
+        self.assertFalse(bad_out.exists())

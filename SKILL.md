@@ -65,7 +65,7 @@ ANKI_PY="$HOME/Library/Application Support/AnkiProgramFiles/.venv/bin/python3"
 - 預設產出閱讀卡。按使用者偏好另產輸出包，或在同一包加入 `--reverse A --cloze A`。可分別指定 `A,B` 或 `all`，保留 `--output-deck`。
 - 可選增強參數（皆不改變卡面欄位與固定 ID）：
   - `--preview preview.html`：驗證通過後產出亮／深色與手機寬度可切換的獨立預覽頁。
-  - `--with-tts [auto|edge|macos]`（搭配 `--tts-voice`、`--tts-cache`）：為空的 `audio` 欄位生成美音並封裝進 `.apkg`，閱讀與輸出卡共用同一 `[sound:...]`。省略時維持 `Audio` 留空給 HyperTTS。
+  - `--with-tts [auto|edge|macos]` / `--tts-preset [ava-vocab|ava-slow]`（搭配 `--tts-voice`、`--tts-rate`、`--tts-cache`）：為空的 `audio` 欄位生成美音並封裝進 `.apkg`（或於 `build_mcp_notes.py` 產出 `media_uploads` 供 `store_media_file` 上傳），閱讀與輸出卡共用同一 `[sound:...]`。省略時維持 `Audio` 留空給 HyperTTS。`ava-vocab` 預設使用離線 macOS `Ava (Premium)`（單詞 150 WPM／片語 145 WPM、前導 60ms 防藍牙吃字、HQ MP3 `qscale=2`＋`ffprobe` 壞檔校驗）；`ava-slow` 為 135／130 WPM。macOS `say` 須在沙盒外執行才能存取 Premium 語音並避免空音檔。
 - 只交付通過驗證的成品，回報選詞模式、排除的已收錄詞（含 `known_senses` 熟詞新義提醒）、閱讀／反向／挖空張數、檔案位置和未確定的 OCR 內容。若只要求候選清單，停在選詞步驟。
 - 匯入使用者的 Anki 前需有明確要求。未匯入時，說明驗證使用的是暫存收藏或離線模板驗證。
 

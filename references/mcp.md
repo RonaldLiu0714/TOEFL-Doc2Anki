@@ -42,8 +42,31 @@
    - 若只需閱讀卡，省略 `--reverse` 與 `--cloze`。
    - 若要寫入預設白名單外牌組，僅在使用者明確要求時加上 `--allow-custom-deck`。
 4. **使用者確認後直寫**：
-   依 `mcp_payload.json` 的 `batches` 陣列，逐批直接以 `arguments` 呼叫 Anki MCP 的 `add_notes`。完成後回報 `created` / `skipped` / `failed` 與 `note_id`。
-   > **發音提醒**：若新卡的 `Audio` 留空，提醒使用者可在 Anki 用 HyperTTS 補發音（或依需求在日後另行整合音頻）。
+   - 若有使用 `--tts-preset` / `--with-tts`（見下方），**先**依 `mcp_payload.json` 的 `media_uploads` 逐筆呼叫 `store_media_file(filename=..., path=...)`。
+   - 再依 `batches` 陣列，逐批直接以 `arguments` 呼叫 Anki MCP 的 `add_notes`。完成後回報 `created` / `skipped` / `failed` 與 `note_id`。
+   > **發音提醒**：預設不傳 TTS 參數時，`Audio` 會留空給 HyperTTS 補發音；若要直接帶發音寫入，可加 `--tts-preset ava-vocab`（或 `ava-slow`）。
+
+## 選配：離線 `Ava (Premium)` 單詞朗讀預設（`ava-vocab` / `ava-slow`）
+
+`scripts/tts_audio.py` 內建兩組專為背單詞調校的離線 macOS 預設（不影響預設留空給 HyperTTS 的行為）：
+
+| 預設 | 語音（自動降級順序） | 單詞／片語語速 | 前導靜音 | 編碼與驗證 |
+|---|---|---|---:|---|
+| `ava-vocab` | `Ava (Premium)` → Enhanced → `Samantha` | 150 / 145 WPM | 60 ms（防藍牙吃首輔音） | HQ MP3 (`qscale=2`) + `ffprobe` 校驗 |
+| `ava-slow` | 同上 | 135 / 130 WPM | 60 ms | 同上 |
+
+- 搭配 MCP 直寫時加上 `--tts-preset ava-vocab`（可加 `--tts-rate` 微調、`--tts-cache` 快取、`--media-dir` 指定音檔輸出目錄）：
+  ```bash
+  python3 scripts/build_mcp_notes.py \
+    --input words.json --reading-plan plan.json \
+    --existing-json data/vocab_master.json --existing-json live_word.json \
+    --live-output-json live_output.json \
+    --reverse A --cloze A \
+    --tts-preset ava-vocab \
+    --output mcp_payload.json
+  ```
+- 驗證全部通過（含防洩題）後才會寫入音檔與 `media_uploads`，失敗時不會殘留孤立音檔。
+- **重要**：在 macOS 沙盒內執行 `say` 看不到新下載的 `Ava (Premium)`，且可能靜默產出壞檔；生成 TTS 時**須在沙盒外執行**（`tts_audio.py` 已內建 `ffprobe` 壞檔攔截與刪除）。
 
 ## 熟詞新義安全更新（不影響原有學習排程）
 

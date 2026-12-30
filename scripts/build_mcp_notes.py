@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -23,6 +24,7 @@ from card_compiler import (
     verify_compiled_note,
 )
 from prepare_reading import check_reading_items
+from tts_audio import TTS_PRESETS, synthesize_word
 from vocabulary import existing_words, word_key
 
 
@@ -61,7 +63,61 @@ def _clean_update_fields(fields):
     return cleaned
 
 
-def build_update_payload(args, items, rev_tags, cloze_tags, templates):
+def _resolve_media_dir(args):
+    if args.media_dir:
+        return Path(args.media_dir).absolute()
+    out_path = Path(args.output).absolute()
+    return out_path.parent / f'{out_path.stem}_media'
+
+
+def _synthesize_for_items(args, items, stage_dir, final_media_dir):
+    """Synthesize missing audio once per unique word into stage_dir; return audio maps."""
+    media_names = {}
+    staged_files = []
+    media_uploads = []
+    if not args.with_tts:
+        return media_names, staged_files, media_uploads
+
+    for it in items:
+        if (it.get('audio') or '').strip():
+            continue
+        w = it['word'].strip()
+        key = word_key(w)
+        if key in media_names:
+            continue
+        tts_kwargs = {
+            'engine': args.with_tts,
+            'voice': args.tts_voice,
+            'cache_dir': args.tts_cache,
+        }
+        if args.tts_rate is not None:
+            tts_kwargs['rate'] = args.tts_rate
+        if args.tts_preset is not None:
+            tts_kwargs['preset'] = args.tts_preset
+        src_path = synthesize_word(w, stage_dir, **tts_kwargs)
+        fname = Path(src_path).name
+        dest_path = final_media_dir / fname
+        media_names[key] = fname
+        staged_files.append((Path(src_path), dest_path))
+        media_uploads.append({
+            'tool': 'store_media_file',
+            'arguments': {
+                'filename': fname,
+                'path': str(dest_path.resolve()),
+            },
+        })
+    return media_names, staged_files, media_uploads
+
+
+def _audio_value(item, media_names):
+    existing_audio = item.get('audio', '')
+    if existing_audio.strip():
+        return existing_audio
+    fname = media_names.get(word_key(item['word']))
+    return f'[sound:{fname}]' if fname else ''
+
+
+def build_update_payload(args, items, rev_tags, cloze_tags, templates, stage_dir=None, final_media_dir=None):
     if args.output_note_id is not None and not (rev_tags or cloze_tags):
         raise ValueError('--output-note-id requires --reverse and/or --cloze')
     if len(items) != 1:
@@ -73,7 +129,25 @@ def build_update_payload(args, items, rev_tags, cloze_tags, templates):
     updates = []
     required_models = [READING_MODEL]
 
-    read_fields = compile_reading_fields(item)
+    # Validate before touching TTS
+    pre_read = compile_reading_fields(item)
+    verify_compiled_note(READING_MODEL, pre_read, [tag], deck_name=args.deck, templates=templates)
+    en_rev = tag in rev_tags
+    en_cloze = tag in cloze_tags
+    if args.output_note_id is not None:
+        if not (en_rev or en_cloze):
+            raise ValueError(
+                f'{w} (tag {tag}) does not match --reverse/--cloze filter for --output-note-id'
+            )
+        pre_out = compile_output_fields(item, en_rev, en_cloze)
+        verify_compiled_note(OUTPUT_MODEL, pre_out, [tag], deck_name=args.output_deck, templates=templates)
+
+    media_names, staged_files, media_uploads = _synthesize_for_items(
+        args, [item], stage_dir, final_media_dir
+    )
+    audio_val = _audio_value(item, media_names)
+
+    read_fields = compile_reading_fields(item, audio=audio_val)
     preview_cards.extend(
         verify_compiled_note(READING_MODEL, read_fields, [tag], deck_name=args.deck, templates=templates)
     )
@@ -86,13 +160,7 @@ def build_update_payload(args, items, rev_tags, cloze_tags, templates):
     })
 
     if args.output_note_id is not None:
-        en_rev = tag in rev_tags
-        en_cloze = tag in cloze_tags
-        if not (en_rev or en_cloze):
-            raise ValueError(
-                f'{w} (tag {tag}) does not match --reverse/--cloze filter for --output-note-id'
-            )
-        out_fields = compile_output_fields(item, en_rev, en_cloze)
+        out_fields = compile_output_fields(item, en_rev, en_cloze, audio=audio_val)
         preview_cards.extend(
             verify_compiled_note(OUTPUT_MODEL, out_fields, [tag], deck_name=args.output_deck, templates=templates)
         )
@@ -115,14 +183,16 @@ def build_update_payload(args, items, rev_tags, cloze_tags, templates):
             'reading_note_id': args.update_note_id,
             'output_note_id': args.output_note_id,
             'updates': len(updates),
+            'tts_audio': len(media_uploads),
             'preserves_existing_audio_when_empty': True,
         },
+        'media_uploads': media_uploads,
         'updates': updates,
     }
-    return payload, preview_cards, args.output_note_id is not None
+    return payload, preview_cards, args.output_note_id is not None, staged_files
 
 
-def build_add_payload(args, items, rev_tags, cloze_tags, templates):
+def build_add_payload(args, items, rev_tags, cloze_tags, templates, stage_dir=None, final_media_dir=None):
     use_output = bool(rev_tags or cloze_tags)
     reading_existing = existing_words(args.existing_json, args.existing_apkg)
 
@@ -158,6 +228,32 @@ def build_add_payload(args, items, rev_tags, cloze_tags, templates):
     if not reading_items and not output_items:
         raise ValueError('No eligible new cards. No payload written.')
 
+    # First pass: verify all cards (including anti-spoiler) before synthesizing any audio
+    for it in reading_items:
+        tag = it['tag']
+        verify_compiled_note(READING_MODEL, compile_reading_fields(it), [tag], deck_name=args.deck, templates=templates)
+    for it, en_rev, en_cloze in output_items:
+        tag = it['tag']
+        verify_compiled_note(
+            OUTPUT_MODEL,
+            compile_output_fields(it, en_rev, en_cloze),
+            [tag],
+            deck_name=args.output_deck,
+            templates=templates,
+        )
+
+    tts_candidates = []
+    seen_tts = set()
+    for it in reading_items + [entry for entry, _, _ in output_items]:
+        k = word_key(it['word'])
+        if k not in seen_tts:
+            seen_tts.add(k)
+            tts_candidates.append(it)
+
+    media_names, staged_files, media_uploads = _synthesize_for_items(
+        args, tts_candidates, stage_dir, final_media_dir
+    )
+
     batches = []
     required_models = []
     preview_cards = []
@@ -167,7 +263,7 @@ def build_add_payload(args, items, rev_tags, cloze_tags, templates):
         read_notes = []
         for it in reading_items:
             tag = it['tag']
-            fields = compile_reading_fields(it)
+            fields = compile_reading_fields(it, audio=_audio_value(it, media_names))
             preview_cards.extend(
                 verify_compiled_note(READING_MODEL, fields, [tag], deck_name=args.deck, templates=templates)
             )
@@ -187,7 +283,7 @@ def build_add_payload(args, items, rev_tags, cloze_tags, templates):
         out_notes = []
         for it, en_rev, en_cloze in output_items:
             tag = it['tag']
-            fields = compile_output_fields(it, en_rev, en_cloze)
+            fields = compile_output_fields(it, en_rev, en_cloze, audio=_audio_value(it, media_names))
             rendered = verify_compiled_note(
                 OUTPUT_MODEL, fields, [tag], deck_name=args.output_deck, templates=templates
             )
@@ -213,14 +309,16 @@ def build_add_payload(args, items, rev_tags, cloze_tags, templates):
             'reading_notes': len(reading_items),
             'output_notes': len(output_items),
             'output_cards': output_cards,
+            'tts_audio': len(media_uploads),
             'skipped_reading': skipped_reading,
             'skipped_output': skipped_output,
             'words': [it['word'].strip() for it in reading_items],
             'output_words': [it['word'].strip() for it, _, _ in output_items],
         },
+        'media_uploads': media_uploads,
         'batches': batches,
     }
-    return payload, preview_cards, bool(output_items)
+    return payload, preview_cards, bool(output_items), staged_files
 
 
 def main():
@@ -252,9 +350,20 @@ def main():
         help='Allow deck names outside the default Word / Word Output whitelist',
     )
     parser.add_argument('--preview', help='Optional standalone light/dark/mobile HTML preview path')
+    parser.add_argument('--with-tts', nargs='?', const='auto', default=None, choices=('auto', 'edge', 'macos'),
+                        help='Synthesize pronunciation audio for empty audio fields (auto/edge/macos)')
+    parser.add_argument('--tts-preset', choices=tuple(TTS_PRESETS), default=None,
+                        help='Named TTS preset (e.g. ava-vocab, ava-slow); implies --with-tts if omitted')
+    parser.add_argument('--tts-voice', default=None, help='Optional voice name override for --with-tts')
+    parser.add_argument('--tts-rate', default=None, help='Optional speaking rate override for --with-tts')
+    parser.add_argument('--tts-cache', default=None, help='Optional directory to cache synthesized TTS audio files')
+    parser.add_argument('--media-dir', default=None, help='Directory to write generated audio files for store_media_file')
     parser.add_argument('--update-note-id', type=int, help='Compile single word into update_note_fields payload for an existing reading note')
     parser.add_argument('--output-note-id', type=int, help='Optional paired existing Word Output note ID (requires --update-note-id)')
     args = parser.parse_args()
+
+    if args.tts_preset and args.with_tts is None:
+        args.with_tts = TTS_PRESETS[args.tts_preset]['engine']
 
     if not __debug__:
         parser.error('Run without -O to enable all quality and anti-spoiler checks')
@@ -286,6 +395,10 @@ def main():
         if any(Path(args.preview).resolve() == Path(p).resolve() for p in pv_protected if p):
             parser.error('Use a separate --preview path. Source data, templates, and output JSON are protected.')
 
+    final_media_dir = _resolve_media_dir(args) if args.with_tts else None
+    if final_media_dir and final_media_dir.is_file():
+        parser.error(f'--media-dir points to an existing file: {final_media_dir}')
+
     try:
         rev_tags = parse_tag_filter(args.reverse)
         cloze_tags = parse_tag_filter(args.cloze)
@@ -303,21 +416,29 @@ def main():
         validate_items(items)
         templates = load_preview_templates()
 
-        if args.update_note_id is not None:
-            payload, preview_cards, include_output = build_update_payload(
-                args, items, rev_tags, cloze_tags, templates
-            )
-        else:
-            payload, preview_cards, include_output = build_add_payload(
-                args, items, rev_tags, cloze_tags, templates
+        with tempfile.TemporaryDirectory() as stage_tmp:
+            stage_dir = Path(stage_tmp) / 'media'
+            if args.update_note_id is not None:
+                payload, preview_cards, include_output, staged_files = build_update_payload(
+                    args, items, rev_tags, cloze_tags, templates, stage_dir=stage_dir, final_media_dir=final_media_dir
+                )
+            else:
+                payload, preview_cards, include_output, staged_files = build_add_payload(
+                    args, items, rev_tags, cloze_tags, templates, stage_dir=stage_dir, final_media_dir=final_media_dir
+                )
+
+            preview_html = (
+                render_preview_html(preview_cards, _combined_css(templates, include_output))
+                if args.preview
+                else None
             )
 
-        preview_html = (
-            render_preview_html(preview_cards, _combined_css(templates, include_output))
-            if args.preview
-            else None
-        )
-    except (OSError, ValueError, AssertionError, KeyError, TypeError) as exc:
+            # Commit staged TTS files only after all validations and preview rendering succeed
+            if staged_files:
+                final_media_dir.mkdir(parents=True, exist_ok=True)
+                for src, dst in staged_files:
+                    shutil.copy2(src, dst)
+    except (OSError, ValueError, AssertionError, KeyError, TypeError, RuntimeError) as exc:
         parser.error(str(exc))
 
     _atomic_write_json(args.output, payload)
@@ -326,9 +447,10 @@ def main():
 
     if payload['mode'] == 'update_note_fields':
         s = payload['summary']
+        tts_note = f', TTS audio: {s["tts_audio"]}' if s['tts_audio'] else ''
         print(
             f'MCP update payload PASSED for {s["word"]!r}: '
-            f'{s["updates"]} update(s) (reading_nid={s["reading_note_id"]}, output_nid={s["output_note_id"]})'
+            f'{s["updates"]} update(s) (reading_nid={s["reading_note_id"]}, output_nid={s["output_note_id"]}){tts_note}'
         )
     else:
         s = payload['summary']
@@ -336,13 +458,16 @@ def main():
             print(f'Skipped {len(s["skipped_reading"])} duplicate reading word(s): {s["skipped_reading"]}')
         if s['skipped_output']:
             print(f'Skipped {len(s["skipped_output"])} duplicate output word(s): {s["skipped_output"]}')
+        tts_note = f', TTS audio: {s["tts_audio"]}' if s['tts_audio'] else ''
         print(
             f'MCP payload PASSED! Reading notes: {s["reading_notes"]}, '
-            f'Output notes: {s["output_notes"]} ({s["output_cards"]} cards)'
+            f'Output notes: {s["output_notes"]} ({s["output_cards"]} cards){tts_note}'
         )
     print(f'Wrote {Path(args.output).absolute()}')
     if args.preview:
         print(f'Preview written to {Path(args.preview).absolute()}')
+    if final_media_dir and payload['media_uploads']:
+        print(f'Media written to {final_media_dir}')
 
 
 if __name__ == '__main__':

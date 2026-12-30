@@ -96,7 +96,7 @@ ANKI_PY="$HOME/Library/Application Support/AnkiProgramFiles/.venv/bin/python3"
 ## 進階輔助腳本（皆為可選，不改動既有卡片結構）
 
 - **亮／深色＋手機預覽頁**：打包或編譯 MCP payload 加上 `--preview data/demo/preview.html`，驗證通過後原子寫入。
-- **選配 `.apkg` 發音封裝**：`build_batch_apkg.py` 加上 `--with-tts auto`（優先 `edge-tts`，本機無則使用 macOS `say` + `ffmpeg`/`afconvert`；可搭 `--tts-voice`、`--tts-cache`），閱讀與輸出卡共用同一 `[sound:...]`。預設留空給 HyperTTS。
+- **選配發音預設與封裝**：`build_mcp_notes.py` 與 `build_batch_apkg.py` 皆支援 `--tts-preset ava-vocab`（macOS `Ava (Premium)` 離線單詞朗讀：單詞 150 WPM／片語 145 WPM、前導 60ms 防藍牙吃字、HQ MP3 `qscale=2`＋`ffprobe` 壞檔校驗）、`ava-slow`（135／130 WPM），以及 `--with-tts [auto|edge|macos]`、`--tts-voice`、`--tts-rate`、`--tts-cache`。MCP 模式會輸出 `media_uploads` 供 `store_media_file` 先行上傳；預設留空給 HyperTTS。（macOS `say` 須在沙盒外執行。）
 - **總表同步與 MCP 對帳**：`python3 scripts/sync_master.py merge|status|mark-output|reconcile-mcp`（僅寫入 JSON 追蹤欄位，不寫入 Anki；`reconcile-mcp` 可用 Anki MCP 快照校準 `nid`、`audio` 與 `has_output`）。
 - **舊版 AnkiConnect v6 後備腳本**：`python3 scripts/anki_sync.py ping|export-known|export-leeches|sync-audio`（僅供未連 Anki MCP 且裝有 AnkiConnect `2055492159` 時使用；`sync-audio` 預設 dry-run）。
 - **一鍵同步到 Antigravity**：`bash scripts/install_skill.sh`（自動校驗 SHA-256、執行測試、MCP 與 `.apkg` 煙霧測試，保留目標 `data/`）。

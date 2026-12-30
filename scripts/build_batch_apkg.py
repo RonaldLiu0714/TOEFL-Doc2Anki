@@ -35,7 +35,7 @@ from card_compiler import (
     validate_items,
 )
 from prepare_reading import check_reading_items
-from tts_audio import synthesize_word
+from tts_audio import TTS_PRESETS, synthesize_word
 from vocabulary import build_derivative_regex, build_word_regex, existing_words, word_key
 
 from anki.collection import (
@@ -68,10 +68,15 @@ def main():
     parser.add_argument('--preview', help='Optional standalone light/dark/mobile HTML preview path')
     parser.add_argument('--with-tts', nargs='?', const='auto', default=None, choices=('auto', 'edge', 'macos'),
                         help='Synthesize pronunciation audio for empty audio fields (auto/edge/macos)')
+    parser.add_argument('--tts-preset', choices=tuple(TTS_PRESETS), default=None,
+                        help='Named TTS preset (e.g. ava-vocab, ava-slow); implies --with-tts if omitted')
     parser.add_argument('--tts-voice', help='Optional voice name for --with-tts')
+    parser.add_argument('--tts-rate', help='Optional speaking rate override for --with-tts')
     parser.add_argument('--tts-cache', help='Optional directory to cache synthesized TTS audio files')
     parser.add_argument('--verify', action='store_true', help='Verify seamless default import, rendering & anti-spoiler')
     args = parser.parse_args()
+    if args.tts_preset and args.with_tts is None:
+        args.with_tts = TTS_PRESETS[args.tts_preset]['engine']
     if not __debug__:
         parser.error('Run without -O to enable all quality and import checks')
     protected = (args.input, args.existing_apkg, *args.existing_json, args.reading_plan, TEMPLATE_DB)
@@ -162,13 +167,16 @@ def build_package(args, items, rev_tags, cloze_tags, package_path):
                 w = item['word'].strip()
                 key = word_key(w)
                 if key not in generated_media:
-                    audio_path = synthesize_word(
-                        w,
-                        tts_dir,
-                        engine=args.with_tts,
-                        voice=args.tts_voice,
-                        cache_dir=args.tts_cache,
-                    )
+                    tts_kwargs = {
+                        'engine': args.with_tts,
+                        'voice': args.tts_voice,
+                        'cache_dir': args.tts_cache,
+                    }
+                    if getattr(args, 'tts_rate', None) is not None:
+                        tts_kwargs['rate'] = args.tts_rate
+                    if getattr(args, 'tts_preset', None) is not None:
+                        tts_kwargs['preset'] = args.tts_preset
+                    audio_path = synthesize_word(w, tts_dir, **tts_kwargs)
                     media_name = col.media.add_file(str(audio_path))
                     generated_media[key] = media_name
 
